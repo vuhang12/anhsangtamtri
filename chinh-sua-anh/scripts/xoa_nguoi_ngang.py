@@ -58,9 +58,9 @@ def run(f,outname,thr):
     a=cv2.GaussianBlur(Dm,(0,0),1.5).astype(float)/255
     out=(out*(1-a[...,None])+nz(dark,4)*a[...,None]).astype(np.uint8)
     # --- lattice region: x 370..630, rows 430..930
-    lt=mtile(c,625,735,625)
-    lt=cv2.morphologyEx(lt,cv2.MORPH_CLOSE,np.ones((11,11),np.uint8))
-    lt=cv2.GaussianBlur(lt,(0,0),3)
+    stp=cv2.morphologyEx(c[:,625:735],cv2.MORPH_CLOSE,np.ones((11,11),np.uint8))
+    rm=cv2.GaussianBlur(stp.mean(1,keepdims=True),(0,0),sigmaX=0.1,sigmaY=2.0)
+    lt=c.copy(); lt[:,:625]=np.repeat(rm,625,1).astype(np.uint8)
     Lp=poly([(372,430),(625,430),(625,935),(372,935)],sh)
     skin=poly([(505,470),(565,470),(605,520),(618,575),(600,615),(540,605),(508,560)],sh)
     Lm=((L<thr)&(Lp>0)).astype(np.uint8)*255
@@ -69,8 +69,11 @@ def run(f,outname,thr):
     Lm=cv2.bitwise_or(Lm,skin)
     Lm=cv2.dilate(Lm,np.ones((3,3),np.uint8),iterations=2)&Lp
     Lm=cv2.bitwise_and(Lm,cv2.bitwise_not(strand))
-    a=cv2.GaussianBlur(Lm,(0,0),1.5).astype(float)/255
+    a=cv2.GaussianBlur(Lm,(0,0),3).astype(float)/255
+    orig=out.copy()
     out=(out*(1-a[...,None])+nz(lt)*a[...,None]).astype(np.uint8)
+    keep=(strand>0)&(a>0.02)
+    out[keep]=orig[keep]
     res=im.copy(); res[Y0:Y0+H,0:W]=out
     cv2.imwrite(outname,res)
     cv2.imwrite('lz_'+outname,out[0:1017,0:800])

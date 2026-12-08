@@ -18,22 +18,29 @@ for n,c in cfg.items():
     pm=np.zeros((H,W),np.uint8); cv2.fillPoly(pm,[np.array(c['body'],np.int32)],255)
     hm=np.zeros((H,W),np.uint8); cv2.fillPoly(hm,[np.array(c['hair'],np.int32)],255)
     # body: dark pixels inside polygon (wicker bright is kept)
-    dark=((L<c['thr'])&(pm>0)).astype(np.uint8)*255
+    cc=crop.astype(int)
+    Lf=L.astype(np.float32)
+    th=cv2.morphologyEx(Lf,cv2.MORPH_TOPHAT,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(9,9)))
+    strand=((th>2.5)|(((cc[...,2]-cc[...,0])>6)&(L>22))).astype(np.uint8)
+    nl,lab,stt,_=cv2.connectedComponentsWithStats(strand,connectivity=8)
+    big=np.zeros(nl,np.uint8); big[1:]=(stt[1:,cv2.CC_STAT_AREA]>=40)
+    strand=big[lab]
+    dark=((L<c['thr'])&(pm>0)&(strand==0)).astype(np.uint8)*255
     dark=cv2.dilate(dark,np.ones((3,3),np.uint8),iterations=2)
     dark&=pm
     # build background strip from clear area
     s0,s1=c['src']; strip=crop[:,s0:s1]
     bg=crop.copy()
-    x=s0; flip=True
-    while x>0:
-        t=strip[:,::-1] if flip else strip
-        w=t.shape[1]; xs=max(0,x-w)
-        bg[:,xs:x]=t[:,w-(x-xs):]
-        x=xs; flip=not flip
-    bg=cv2.GaussianBlur(bg,(0,0),3)
+    st=cv2.morphologyEx(crop[:,s0:s1-14],cv2.MORPH_CLOSE,np.ones((9,9),np.uint8))
+    rm=cv2.GaussianBlur(st.mean(1,keepdims=True),(0,0),sigmaX=0.1,sigmaY=2.0)
+    bg[:,:s0]=np.repeat(rm,s0,1).astype(np.uint8)
+    bg=np.clip(bg.astype(float)+np.random.default_rng(2).normal(0,3,bg.shape),0,255).astype(np.uint8)
     out=crop.copy()
-    a=cv2.GaussianBlur(dark,(0,0),1.5).astype(float)/255
+    a=cv2.GaussianBlur(dark,(0,0),2.5).astype(float)/255
+    orig=out.copy()
     out=(out*(1-a[...,None])+bg*a[...,None]).astype(np.uint8)
+    keep=(strand>0)&(pm>0)&(a>0.02)
+    out[keep]=orig[keep]
     # hair/sea
     cut=378 if n==1 else 409
     hmask=cv2.dilate(hm,np.ones((3,3),np.uint8),iterations=4); hmask[cut:]=0
@@ -42,12 +49,13 @@ for n,c in cfg.items():
     while x>0:
         t=st[:,::-1] if fl else st; w=t.shape[1]; xs=max(0,x-w)
         sea[:,xs:x]=t[:,w-(x-xs):]; x=xs; fl=not fl
-    sea=cv2.GaussianBlur(sea,(0,0),4)
-    top=hmask.copy(); top[118:]=0; hmask[:118]=0
-    out=cv2.inpaint(out,top,7,cv2.INPAINT_TELEA) if n==2 else out
+    sea=cv2.GaussianBlur(sea,(0,0),1.0)
+    top=cv2.dilate(hmask,np.ones((3,3),np.uint8),iterations=8); top[88:]=0; hmask[:88]=0
+    out=cv2.inpaint(out,top,7,cv2.INPAINT_TELEA) if True else out
+    sea[:92]=out[:92]
     ha=cv2.GaussianBlur(hmask,(0,0),3).astype(float)/255
     out=(out*(1-ha[...,None])+sea*ha[...,None]).astype(np.uint8)
     # re-impose original wicker rail below hair region? rail is below polygon cut; ok
     res=im.copy(); res[Y0:Y0+1000,0:X1]=out
-    cv2.imwrite(f'out{n}.png',res)
-    cv2.imwrite(f'oc{n}.png',out)
+    cv2.imwrite(f'qout{n}.png',res)
+    cv2.imwrite(f'qoc{n}.png',out)
