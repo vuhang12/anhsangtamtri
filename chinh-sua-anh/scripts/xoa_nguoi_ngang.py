@@ -64,7 +64,12 @@ def run(f,outname,thr):
     Lp=poly([(372,430),(625,430),(625,935),(372,935)],sh)
     skin=poly([(505,470),(565,470),(605,520),(618,575),(600,615),(540,605),(508,560)],sh)
     Lm=((L<thr)&(Lp>0)).astype(np.uint8)*255
-    cc=c.astype(int); strand=(((cc[...,2]-cc[...,0])>14)&(L>18)&(Lp>0)).astype(np.uint8)*255
+    cc=c.astype(int)
+    th=cv2.morphologyEx(L.astype(np.float32),cv2.MORPH_TOPHAT,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(9,9)))
+    strand=((((cc[...,2]-cc[...,0])>14)&(L>18))|(th>9)).astype(np.uint8)
+    nl,lab,stt,_=cv2.connectedComponentsWithStats(strand,connectivity=8)
+    big=np.zeros(nl,np.uint8); big[1:]=(stt[1:,cv2.CC_STAT_AREA]>=40); strand=(big[lab]*255).astype(np.uint8)
+    strand=cv2.bitwise_and(strand,Lp)
     strand=cv2.bitwise_and(strand,cv2.bitwise_not(skin))
     Lm=cv2.bitwise_or(Lm,skin)
     Lm=cv2.dilate(Lm,np.ones((3,3),np.uint8),iterations=2)&Lp
@@ -74,6 +79,26 @@ def run(f,outname,thr):
     out=(out*(1-a[...,None])+nz(lt)*a[...,None]).astype(np.uint8)
     keep=(strand>0)&(a>0.02)
     out[keep]=orig[keep]
+    # rebuild strands lost under the arm by copying a matching lattice patch
+    hole=cv2.dilate(skin,np.ones((3,3),np.uint8),iterations=4)
+    bx0,by0,bx1,by1=495,460,630,625
+    T=strand[by0:by1,bx0:bx1].astype(np.float32)
+    Mk=(hole[by0:by1,bx0:bx1]==0).astype(np.float32)
+    rs=(strand[:,420:600]>0).sum(1).astype(float); base=np.median(rs[440:930])
+    rail=(rs>2.2*base); rail=cv2.dilate(rail.astype(np.uint8)[:,None],np.ones((9,1),np.uint8))[:,0]>0
+    strand_nr=strand.copy(); strand_nr[rail]=0
+    reg=strand_nr[430:935,372:640].astype(np.float32)
+    res=cv2.matchTemplate(reg,T,cv2.TM_SQDIFF,mask=Mk)
+    oy,ox=by0-430,bx0-372
+    res[max(0,oy-60):oy+60,max(0,ox-60):ox+60]=np.inf
+    _,_,mn,_=cv2.minMaxLoc(res)
+    sx,sy=mn[0]+372,mn[1]+430
+    src_s=strand_nr[sy:sy+(by1-by0),sx:sx+(bx1-bx0)]
+    src_c=out[sy:sy+(by1-by0),sx:sx+(bx1-bx0)]
+    hh=hole[by0:by1,bx0:bx1]>0
+    paste=hh&(src_s>0)&(strand[by0:by1,bx0:bx1]==0)
+    sub=out[by0:by1,bx0:bx1]; sub[paste]=src_c[paste]
+    print('patch from',sx,sy)
     res=im.copy(); res[Y0:Y0+H,0:W]=out
     cv2.imwrite(outname,res)
     cv2.imwrite('lz_'+outname,out[0:1017,0:800])
